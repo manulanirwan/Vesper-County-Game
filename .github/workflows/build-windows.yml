@@ -78,8 +78,17 @@ jobs:
           # a non-zero process code in this runner context. Validate the executable
           # and its actual version output instead of relying on a stale/ambiguous
           # LASTEXITCODE from PowerShell's native-command state.
-          $godotVersionOutput = (& $godotExe --version 2>&1 | Out-String).Trim()
+          $versionStdout = Join-Path $downloadDir "godot-version.stdout.log"
+          $versionStderr = Join-Path $downloadDir "godot-version.stderr.log"
+          $versionProcess = Start-Process -FilePath $godotExe -ArgumentList "--version" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $versionStdout -RedirectStandardError $versionStderr
+          $godotVersionOutput = ""
+          if (Test-Path $versionStdout) { $godotVersionOutput += Get-Content -Raw -LiteralPath $versionStdout }
+          if (Test-Path $versionStderr) { $godotVersionOutput += Get-Content -Raw -LiteralPath $versionStderr }
+          $godotVersionOutput = $godotVersionOutput.Trim()
           Write-Host "Godot version reported: $godotVersionOutput"
+          if ($versionProcess.ExitCode -ne 0) {
+            throw "Godot --version exited with code $($versionProcess.ExitCode)."
+          }
           $expectedVersionPattern = "^$([regex]::Escape($version))\.stable\.official\."
           if ($godotVersionOutput -notmatch $expectedVersionPattern) {
             throw "Godot version verification failed. Expected $version.stable.official.*, received: '$godotVersionOutput'"
@@ -118,8 +127,15 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          & $env:GODOT_EXE --headless --editor --path $env:PROJECT_ROOT --quit
-          if ($LASTEXITCODE -ne 0) { throw "Godot project import failed with exit code $LASTEXITCODE." }
+          $importStdout = Join-Path $env:GITHUB_WORKSPACE "build-reports\GODOT_IMPORT.stdout.log"
+          $importStderr = Join-Path $env:GITHUB_WORKSPACE "build-reports\GODOT_IMPORT.stderr.log"
+          $importArguments = '--headless --editor --path "' + $env:PROJECT_ROOT + '" --quit'
+          $importProcess = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $importArguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $importStdout -RedirectStandardError $importStderr
+          if (Test-Path $importStdout) { Get-Content -Raw -LiteralPath $importStdout | Write-Host }
+          if (Test-Path $importStderr) { Get-Content -Raw -LiteralPath $importStderr | Write-Host }
+          if ($importProcess.ExitCode -ne 0) {
+            throw "Godot project import failed with process exit code $($importProcess.ExitCode). See build-reports/GODOT_IMPORT.*.log."
+          }
 
       - name: Run all four headless test suites
         shell: pwsh
@@ -138,9 +154,17 @@ jobs:
             Write-Host "Running $test"
             $logName = ($test -replace '[^A-Za-z0-9]+', '_') + ".log"
             $logPath = Join-Path $env:GITHUB_WORKSPACE "build-reports\$logName"
-            $output = & $env:GODOT_EXE --headless --path $env:PROJECT_ROOT --script $test 2>&1
-            $exitCode = $LASTEXITCODE
-            $output | Out-File -FilePath $logPath -Encoding utf8
+            $stdoutPath = Join-Path $env:RUNNER_TEMP "godot-test.stdout.log"
+            $stderrPath = Join-Path $env:RUNNER_TEMP "godot-test.stderr.log"
+            if (Test-Path $stdoutPath) { Remove-Item -LiteralPath $stdoutPath -Force }
+            if (Test-Path $stderrPath) { Remove-Item -LiteralPath $stderrPath -Force }
+            $testArguments = '--headless --path "' + $env:PROJECT_ROOT + '" --script "' + $test + '"'
+            $testProcess = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $testArguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+            $exitCode = $testProcess.ExitCode
+            $output = @()
+            if (Test-Path $stdoutPath) { $output += Get-Content -Raw -LiteralPath $stdoutPath }
+            if (Test-Path $stderrPath) { $output += Get-Content -Raw -LiteralPath $stderrPath }
+            ($output -join [Environment]::NewLine) | Out-File -FilePath $logPath -Encoding utf8
 
             if ($exitCode -eq 0) {
               Add-Content -Path $report -Value "PASS: $test"
@@ -169,8 +193,15 @@ jobs:
           New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
           $exePath = Join-Path $releaseDir "VesperCounty.exe"
 
-          & $env:GODOT_EXE --headless --path $env:PROJECT_ROOT --export-release "Windows Desktop" $exePath
-          if ($LASTEXITCODE -ne 0) { throw "Windows Release export failed with exit code $LASTEXITCODE." }
+          $exportStdout = Join-Path $env:GITHUB_WORKSPACE "build-reports\GODOT_EXPORT.stdout.log"
+          $exportStderr = Join-Path $env:GITHUB_WORKSPACE "build-reports\GODOT_EXPORT.stderr.log"
+          $exportArguments = '--headless --path "' + $env:PROJECT_ROOT + '" --export-release "Windows Desktop" "' + $exePath + '"'
+          $exportProcess = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $exportArguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $exportStdout -RedirectStandardError $exportStderr
+          if (Test-Path $exportStdout) { Get-Content -Raw -LiteralPath $exportStdout | Write-Host }
+          if (Test-Path $exportStderr) { Get-Content -Raw -LiteralPath $exportStderr | Write-Host }
+          if ($exportProcess.ExitCode -ne 0) {
+            throw "Windows Release export failed with process exit code $($exportProcess.ExitCode). See build-reports/GODOT_EXPORT.*.log."
+          }
 
           $pckPath = Join-Path $releaseDir "VesperCounty.pck"
           if (-not (Test-Path $exePath)) { throw "VesperCounty.exe was not generated." }
