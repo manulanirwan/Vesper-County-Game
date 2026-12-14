@@ -1,33 +1,33 @@
 # Vesper County: Street Legacy
 
-An original third-person 3D open-world action game project built with Godot 4 and GDScript.
+Original third-person 3D open-world action game project built with Godot 4 and GDScript.
 
-## Current project source
+## Source project
 
-The full Godot source project supplied for the Windows build is stored at:
+The complete user-supplied source archive is stored as 13 Base64 text parts in `source/`. The GitHub Actions workflow joins those parts, decodes the original TAR.XZ archive, verifies its SHA-256 checksum, and extracts the project before building.
 
-`source/VesperCounty_ExportReady_Source.tar.xz`
+The archive extracts to `vesper_county/` and contains the project supplied for this build, including the Milestone 1 foundation, Port Aurora world, NIGHTWATCH-01 Stage A, Phase 3 civilian vehicles and traffic, four headless test suites, and project documentation.
 
-The archive extracts to `vesper_county/`, with `project.godot` at that project root. It contains the reported Milestone 1 foundation, Port Aurora world, NIGHTWATCH-01 Stage A, Phase 3 civilian vehicles and traffic, tests, and project documentation.
+## Build Windows release without installing Godot locally
 
-## Automated Windows build
+The workflow is `.github/workflows/build-windows.yml`.
 
-This repository includes a GitHub Actions workflow:
+- Uses a GitHub-hosted Windows runner.
+- Downloads the official Godot **4.2.2 Standard** editor and matching export templates.
+- Imports the project, attempts all four supplied headless test suites, and exports the existing **Windows Desktop x86_64 Release** preset.
+- Keeps the project's GL Compatibility renderer.
+- Starts automatically when source parts or the workflow change on `main`; it can also be started manually with `workflow_dispatch`.
 
-`.github/workflows/build-windows.yml`
+Godot 4.2.2 is pinned as a compatibility choice for this project's `config/features=4.2` setting. It is a stable maintenance release, not an LTS designation.
 
-- Godot is pinned to **4.2.2 Standard** to match the project's Godot 4.2 feature baseline.
-- The workflow downloads the matching Windows x86_64 editor and export templates on a GitHub-hosted Windows runner.
-- It imports the project, executes all four included headless test suites, and exports a Windows Desktop Release using the existing GL Compatibility preset.
-- A push to `main` that changes the source archive or workflow starts a build automatically.
-- You can also run it manually from **Actions → Build Windows Release → Run workflow**.
+## Download the Windows build
 
-When the export succeeds, download the `VesperCounty-Windows-Build` artifact. It contains `VesperCounty_Windows.zip` and test logs/results. Keep `VesperCounty.exe` and `VesperCounty.pck` together after extracting the ZIP.
+After a successful export, open the completed Actions run and download the `VesperCounty-Windows-Build` artifact. It contains `VesperCounty_Windows.zip` and available build/test reports.
 
-## Verification status
+Extract the ZIP before starting the game. Keep `VesperCounty.exe` and `VesperCounty.pck` in the same folder.
 
-A successful static file check is not the same as a successful Godot runtime test. Check the latest Actions run and its `TEST_RESULTS.txt` before treating a build as verified. The workflow deliberately reports test failures even if it was still able to produce an inspectable executable.
+A workflow with failed headless tests may still upload an executable for inspection, but it is not a verified passing build. An Actions export also does not replace an interactive gameplay test on the target Windows PC.
 
-## Hardware and project status
+## Current scope
 
-The project currently uses GL Compatibility and primitive placeholder geometry. It is not a finished GTA-scale game. NPCs, police, combat, story missions, save/load, settings persistence, additional regions, and later NIGHTWATCH-01 stages remain future work.
+The supplied project still uses primitive placeholder geometry. It is an early playable prototype, not a finished GTA-scale game. NPCs, police, combat, story missions, save/load, settings persistence, additional regions, audio, and later NIGHTWATCH-01 stages remain future work.
