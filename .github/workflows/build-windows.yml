@@ -68,9 +68,22 @@ jobs:
           $requiredTemplate = Join-Path $installDir "windows_release_x86_64.exe"
           if (-not (Test-Path $requiredTemplate)) { throw "Windows x86_64 Release export template is missing." }
 
+          if (-not (Test-Path -LiteralPath $godotExe -PathType Leaf)) {
+            throw "Godot editor executable is missing: $godotExe"
+          }
+
           "GODOT_EXE=$godotExe" >> $env:GITHUB_ENV
-          & $godotExe --version
-          if ($LASTEXITCODE -ne 0) { throw "Godot editor did not start successfully." }
+
+          # Some Windows Godot builds may emit a valid version string while returning
+          # a non-zero process code in this runner context. Validate the executable
+          # and its actual version output instead of relying on a stale/ambiguous
+          # LASTEXITCODE from PowerShell's native-command state.
+          $godotVersionOutput = (& $godotExe --version 2>&1 | Out-String).Trim()
+          Write-Host "Godot version reported: $godotVersionOutput"
+          $expectedVersionPattern = "^$([regex]::Escape($version))\.stable\.official\."
+          if ($godotVersionOutput -notmatch $expectedVersionPattern) {
+            throw "Godot version verification failed. Expected $version.stable.official.*, received: '$godotVersionOutput'"
+          }
 
       - name: Reassemble and verify the uploaded project source
         shell: pwsh
