@@ -1,0 +1,15 @@
+# Godot generated/imported data
+.godot/
+.import/
+.export/
+
+# Local editor and user files
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+
+# Local exports and generated builds
+VesperCounty_Windows/
+VesperCounty_Windows.zip
+build-reports/

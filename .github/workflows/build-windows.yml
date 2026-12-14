@@ -1,0 +1,203 @@
+name: Build Windows Release
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "source/VesperCounty_ExportReady_Source.tar.xz"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vespercounty-windows-build
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    name: Verify and export Windows 64-bit game
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      GODOT_VERSION: "4.2.2"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download Godot 4.2.2 Standard and export templates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = $env:GODOT_VERSION
+          $releaseTag = "$version-stable"
+          $releaseUrl = "https://github.com/godotengine/godot/releases/download/$releaseTag"
+          $downloadDir = Join-Path $env:RUNNER_TEMP "godot-download"
+          $editorDir = Join-Path $downloadDir "editor"
+          $templateDir = Join-Path $downloadDir "templates"
+          New-Item -ItemType Directory -Force -Path $downloadDir, $editorDir, $templateDir | Out-Null
+
+          $editorZip = Join-Path $downloadDir "godot-editor.zip"
+          $editorAsset = "Godot_v$version-stable_win64.exe.zip"
+          Invoke-WebRequest -Uri "$releaseUrl/$editorAsset" -OutFile $editorZip
+          Expand-Archive -LiteralPath $editorZip -DestinationPath $editorDir -Force
+
+          $godotCandidate = Get-ChildItem -Path $editorDir -Filter "Godot_v$version-stable_win64.exe" -Recurse | Select-Object -First 1
+          if (-not $godotCandidate) {
+            throw "Godot editor executable was not found in the official archive."
+          }
+          $godotExe = Join-Path $downloadDir "godot.exe"
+          Copy-Item -LiteralPath $godotCandidate.FullName -Destination $godotExe -Force
+
+          $templateTpz = Join-Path $downloadDir "godot-export-templates.tpz"
+          $templateAsset = "Godot_v$version-stable_export_templates.tpz"
+          Invoke-WebRequest -Uri "$releaseUrl/$templateAsset" -OutFile $templateTpz
+          $templateZip = Join-Path $downloadDir "godot-export-templates.zip"
+          Copy-Item -LiteralPath $templateTpz -Destination $templateZip -Force
+          Expand-Archive -LiteralPath $templateZip -DestinationPath $templateDir -Force
+
+          $templateSource = Join-Path $templateDir "templates"
+          if (-not (Test-Path $templateSource)) {
+            $templateSource = $templateDir
+          }
+          $installDir = Join-Path $env:APPDATA "Godot\export_templates\$version.stable"
+          New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+          Copy-Item -Path (Join-Path $templateSource "*") -Destination $installDir -Recurse -Force
+
+          $requiredTemplate = Join-Path $installDir "windows_release_x86_64.exe"
+          if (-not (Test-Path $requiredTemplate)) {
+            throw "The matching Windows x86_64 release export template was not installed."
+          }
+
+          "GODOT_EXE=$godotExe" >> $env:GITHUB_ENV
+          Write-Host "Installed Godot $version-stable and matching Windows export templates."
+          & $godotExe --version
+
+      - name: Extract game source archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:GITHUB_WORKSPACE "source\VesperCounty_ExportReady_Source.tar.xz"
+          $extractDir = Join-Path $env:RUNNER_TEMP "vesper-source"
+          New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+          if (-not (Test-Path $archive)) {
+            throw "Game source archive is missing: $archive"
+          }
+          & tar -xf $archive -C $extractDir
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to extract game source archive."
+          }
+          $projectRoot = Join-Path $extractDir "vesper_county"
+          if (-not (Test-Path (Join-Path $projectRoot "project.godot"))) {
+            throw "project.godot was not found at the expected project root."
+          }
+          "PROJECT_ROOT=$projectRoot" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:GITHUB_WORKSPACE "build-reports") | Out-Null
+
+      - name: Import project and validate configuration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & $env:GODOT_EXE --headless --editor --path $env:PROJECT_ROOT --quit
+          if ($LASTEXITCODE -ne 0) {
+            throw "Godot project import failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Run four headless test suites
+        id: tests
+        shell: pwsh
+        run: |
+          $tests = @(
+            "res://tests/test_milestone_1.gd",
+            "res://tests/test_milestone_2.gd",
+            "res://tests/test_nightwatch_stage_a.gd",
+            "res://tests/test_phase_3.gd"
+          )
+          $failed = @()
+          $report = Join-Path $env:GITHUB_WORKSPACE "build-reports\TEST_RESULTS.txt"
+          "Godot version: $env:GODOT_VERSION-stable" | Set-Content -Path $report -Encoding utf8
+
+          foreach ($test in $tests) {
+            Write-Host "Running $test"
+            $safeName = ($test -replace '[^A-Za-z0-9]+', '_') + ".log"
+            $log = Join-Path $env:GITHUB_WORKSPACE "build-reports\$safeName"
+            $output = & $env:GODOT_EXE --headless --path $env:PROJECT_ROOT --script $test 2>&1
+            $exitCode = $LASTEXITCODE
+            $output | Out-File -FilePath $log -Encoding utf8
+            if ($exitCode -eq 0) {
+              Add-Content -Path $report -Value "PASS: $test"
+            } else {
+              Add-Content -Path $report -Value "FAIL (exit $exitCode): $test"
+              $failed += $test
+            }
+          }
+
+          if ($failed.Count -gt 0) {
+            "TESTS_FAILED=true" >> $env:GITHUB_ENV
+            Add-Content -Path $report -Value ""
+            Add-Content -Path $report -Value "Failed suites:"
+            $failed | ForEach-Object { Add-Content -Path $report -Value $_ }
+            Write-Warning "$($failed.Count) test suite(s) failed. Export will still run so the artifact can be inspected; the workflow will finish as failed."
+          } else {
+            "TESTS_FAILED=false" >> $env:GITHUB_ENV
+            Add-Content -Path $report -Value "All four test suites passed."
+          }
+
+      - name: Export Windows 11 x86_64 Release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $releaseDir = Join-Path $env:PROJECT_ROOT "VesperCounty_Windows"
+          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+          $exePath = Join-Path $releaseDir "VesperCounty.exe"
+
+          & $env:GODOT_EXE --headless --path $env:PROJECT_ROOT --export-release "Windows Desktop" $exePath
+          if ($LASTEXITCODE -ne 0) {
+            throw "Godot Windows Release export failed with exit code $LASTEXITCODE."
+          }
+
+          $pckPath = Join-Path $releaseDir "VesperCounty.pck"
+          if (-not (Test-Path $exePath)) {
+            throw "VesperCounty.exe was not generated."
+          }
+          if (-not (Test-Path $pckPath)) {
+            throw "VesperCounty.pck was not generated. The export preset expects a separate PCK."
+          }
+
+          $buildInfo = @(
+            "Vesper County: Street Legacy"
+            "Target: Windows 11 x86_64"
+            "Godot: $env:GODOT_VERSION-stable"
+            "Renderer: GL Compatibility"
+            "Git commit: $env:GITHUB_SHA"
+            "Test status: $(if ($env:TESTS_FAILED -eq 'true') { 'One or more test suites failed; see TEST_RESULTS.txt' } else { 'All four headless suites passed' })"
+          )
+          $buildInfo | Set-Content -Path (Join-Path $releaseDir "BUILD_INFO.txt") -Encoding utf8
+
+          $zipPath = Join-Path $env:GITHUB_WORKSPACE "VesperCounty_Windows.zip"
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Compress-Archive -Path (Join-Path $releaseDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
+          if (-not (Test-Path $zipPath)) {
+            throw "Release ZIP was not created."
+          }
+          Write-Host "Windows game build and ZIP created:"
+          Get-ChildItem -Path $releaseDir | Select-Object Name, Length
+          Get-Item $zipPath | Select-Object FullName, Length
+
+      - name: Upload Windows game ZIP and test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VesperCounty-Windows-Build
+          path: |
+            VesperCounty_Windows.zip
+            build-reports/**
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Fail workflow if any test suite failed
+        if: always() && env.TESTS_FAILED == 'true'
+        shell: pwsh
+        run: |
+          Write-Error "At least one headless test suite failed. The build artifact (if export succeeded) is available for inspection, but this workflow is not a verified passing build."
