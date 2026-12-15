@@ -39,11 +39,11 @@ jobs:
           $templatesDir = Join-Path $downloadDir "templates"
           New-Item -ItemType Directory -Force -Path $downloadDir, $editorDir, $templatesDir | Out-Null
 
-          $editorZip = Join-Path $downloadDir "godot-console.zip"
-          Invoke-WebRequest -Uri "$releaseUrl/Godot_v$version-stable_win64_console.exe.zip" -OutFile $editorZip
+          $editorZip = Join-Path $downloadDir "godot-editor.zip"
+          Invoke-WebRequest -Uri "$releaseUrl/Godot_v$version-stable_win64.exe.zip" -OutFile $editorZip
           Expand-Archive -LiteralPath $editorZip -DestinationPath $editorDir -Force
-          $editor = Get-ChildItem -Path $editorDir -Filter "Godot_v$version-stable_win64_console.exe" -Recurse | Select-Object -First 1
-          if (-not $editor) { throw "Godot $version Windows console editor was not found in the official release archive." }
+          $editor = Get-ChildItem -Path $editorDir -Filter "Godot_v$version-stable_win64.exe" -Recurse | Select-Object -First 1
+          if (-not $editor) { throw "Godot $version Standard Windows editor was not found in the official release archive." }
 
           $godotExe = Join-Path $downloadDir "godot.exe"
           Copy-Item -LiteralPath $editor.FullName -Destination $godotExe -Force
