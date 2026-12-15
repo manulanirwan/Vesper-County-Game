@@ -39,11 +39,11 @@ jobs:
           $templatesDir = Join-Path $downloadDir "templates"
           New-Item -ItemType Directory -Force -Path $downloadDir, $editorDir, $templatesDir | Out-Null
 
-          $editorZip = Join-Path $downloadDir "godot-editor.zip"
-          Invoke-WebRequest -Uri "$releaseUrl/Godot_v$version-stable_win64.exe.zip" -OutFile $editorZip
+          $editorZip = Join-Path $downloadDir "godot-console.zip"
+          Invoke-WebRequest -Uri "$releaseUrl/Godot_v$version-stable_win64_console.exe.zip" -OutFile $editorZip
           Expand-Archive -LiteralPath $editorZip -DestinationPath $editorDir -Force
-          $editor = Get-ChildItem -Path $editorDir -Filter "Godot_v$version-stable_win64.exe" -Recurse | Select-Object -First 1
-          if (-not $editor) { throw "Godot $version Standard Windows editor was not found in the official release archive." }
+          $editor = Get-ChildItem -Path $editorDir -Filter "Godot_v$version-stable_win64_console.exe" -Recurse | Select-Object -First 1
+          if (-not $editor) { throw "Godot $version Windows console editor was not found in the official release archive." }
 
           $godotExe = Join-Path $downloadDir "godot.exe"
           Copy-Item -LiteralPath $editor.FullName -Destination $godotExe -Force
@@ -129,10 +129,31 @@ jobs:
           $ErrorActionPreference = "Stop"
           $importStdout = Join-Path $env:GITHUB_WORKSPACE "build-reports\GODOT_IMPORT.stdout.log"
           $importStderr = Join-Path $env:GITHUB_WORKSPACE "build-reports\GODOT_IMPORT.stderr.log"
-          $importArguments = '--headless --editor --path "' + $env:PROJECT_ROOT + '" --quit'
-          $importProcess = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $importArguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $importStdout -RedirectStandardError $importStderr
+          $importArguments = '--headless --editor --path "' + $env:PROJECT_ROOT + '" --quit --verbose'
+          $importProcess = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $importArguments -PassThru -NoNewWindow -RedirectStandardOutput $importStdout -RedirectStandardError $importStderr
+          $importWatch = [System.Diagnostics.Stopwatch]::StartNew()
+          $importTimeoutSeconds = 720
+          while (-not $importProcess.HasExited) {
+            if ($importWatch.Elapsed.TotalSeconds -ge $importTimeoutSeconds) {
+              Write-Error "Godot import exceeded the 12-minute limit. Stopping the process to preserve diagnostic logs."
+              try { $importProcess.Kill($true) } catch { Stop-Process -Id $importProcess.Id -Force -ErrorAction SilentlyContinue }
+              $importProcess.WaitForExit()
+              break
+            }
+            Start-Sleep -Seconds 20
+            if (Test-Path $importStdout) {
+              Write-Host "---- Latest Godot import output ----"
+              Get-Content -Tail 25 -LiteralPath $importStdout | Write-Host
+            }
+            if (Test-Path $importStderr) {
+              Get-Content -Tail 25 -LiteralPath $importStderr | Write-Host
+            }
+          }
           if (Test-Path $importStdout) { Get-Content -Raw -LiteralPath $importStdout | Write-Host }
           if (Test-Path $importStderr) { Get-Content -Raw -LiteralPath $importStderr | Write-Host }
+          if ($importWatch.Elapsed.TotalSeconds -ge $importTimeoutSeconds) {
+            throw "Godot project import timed out after 12 minutes. Inspect build-reports/GODOT_IMPORT.*.log."
+          }
           if ($importProcess.ExitCode -ne 0) {
             throw "Godot project import failed with process exit code $($importProcess.ExitCode). See build-reports/GODOT_IMPORT.*.log."
           }
