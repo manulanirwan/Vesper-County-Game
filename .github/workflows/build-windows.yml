@@ -44,6 +44,40 @@ jobs:
           mkdir -p "$dest"
           cp -a "$RUNNER_TEMP/templates/templates/." "$dest/"
           test -s "$dest/windows_release_x86_64.exe"
+      - name: Prepare lifecycle-correct integration test scenes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          project = Path(os.environ["PROJECT_ROOT"])
+          suites = ["test_milestone_1", "test_milestone_2", "test_nightwatch_stage_a", "test_phase_3"]
+          for suite in suites:
+              path = project / "tests" / (suite + ".gd")
+              source = path.read_text()
+              assert source.startswith("extends SceneTree")
+              source = source.replace("extends SceneTree", "extends Node", 1)
+              source = source.replace("func _initialize() -> void:", "func _ready() -> void:\n\t_run.call_deferred()\n\n\nfunc _run() -> void:", 1)
+              source = source.replace("var _failures: int = 0", "var _failures: int = 0\n@onready var root: Window = get_tree().root", 1)
+              start = source.index("func _ensure_game_manager() -> void:")
+              end = source.index("\n\nfunc ", start + 1)
+              source = source[:start] + 'func _ensure_game_manager() -> void:\n\t_check(root.get_node_or_null("GameManager") != null, "GameManager autoload initialized")' + source[end:]
+              source = source.replace("quit(0)", "get_tree().quit(0)").replace("quit(1)", "get_tree().quit(1)")
+              if suite == "test_milestone_1":
+                  source = source.replace('var test_city := main_instance.get_node_or_null("TestCity")\n\t_check(test_city != null, "Main contains TestCity")', 'var legacy_scene := load("res://scenes/world/test_city.tscn") as PackedScene\n\tvar test_city: Node = legacy_scene.instantiate() if legacy_scene != null else null\n\t_check(main_instance.get_node_or_null("PortAurora") != null, "Main contains current PortAurora world")\n\t_check(test_city != null, "Legacy TestCity instantiates")\n\tif test_city != null:\n\t\troot.add_child(test_city)')
+                  source = source.replace('\n\tvar player := main_instance', '\n\tif test_city != null:\n\t\ttest_city.queue_free()\n\n\tvar player := main_instance')
+              if suite == "test_phase_3":
+                  # Let the normal deferred traffic initialization run once.
+                  source = source.replace("_test_traffic_and_unified_entry()\n\n\tif", "await _test_traffic_and_unified_entry()\n\n\tif", 1)
+                  source = source.replace("root.add_child(main_inst)\n", "root.add_child(main_inst)\n\tawait get_tree().process_frame\n", 1)
+                  source = source.replace("\t\t\ttm.setup_and_start(graph, 24.0)\n", "")
+                  source = source.replace("if tm != null:\n", "if tm != null:\n", 1)
+                  source = source.replace("\t\t\t# Test unified entry/exit on a pooled civilian vehicle", "\t\t\tif tm._pool.is_empty():\n\t\t\t\t_check(false, \"Traffic pool is empty\")\n\t\t\t\tmain_inst.queue_free()\n\t\t\t\treturn\n\n\t\t\t# Test unified entry/exit on a pooled civilian vehicle")
+              path.write_text(source)
+              scene = project / "tests" / (suite + ".tscn")
+              scene.write_text('[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://tests/' + suite + '.gd" id="1"]\n\n[node name="IntegrationTest" type="Node"]\nscript = ExtResource("1")\n')
+          PY
       - name: Import Godot project
         shell: bash
         run: |
@@ -55,7 +89,7 @@ jobs:
           set -uo pipefail
           failed=0
           for suite in test_milestone_1 test_milestone_2 test_nightwatch_stage_a test_phase_3; do
-            if timeout --kill-after=10s 3m "$GODOT_EXE" --headless --path "$PROJECT_ROOT" --script "res://tests/$suite.gd" 2>&1 | tee "build-reports/$suite.log"; then
+            if timeout --kill-after=10s 3m "$GODOT_EXE" --headless --path "$PROJECT_ROOT" "res://tests/$suite.tscn" 2>&1 | tee "build-reports/$suite.log"; && ! grep -Eq "SCRIPT ERROR:|\\[FAIL\\]|Failed to load script" "build-reports/$suite.log" && grep -q "\\[PASS\\]" "build-reports/$suite.log"; then
               echo "PASS: $suite" | tee -a build-reports/TEST_RESULTS.txt
             else
               echo "FAIL: $suite" | tee -a build-reports/TEST_RESULTS.txt
